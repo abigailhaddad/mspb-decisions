@@ -20,6 +20,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
 import mspb
+from hf_retry import hf_retry
 
 BASE = "https://www.mspb.gov/decisions/"
 UA = "abigailhaddad-research (github.com/abigailhaddad/mspb-decisions)"
@@ -75,7 +76,7 @@ def load_published():
     Any other failure (429, 5xx, timeout) must stop the run: treating it as "first run" would
     publish only today's manifests and drop every row MSPB has since removed from them."""
     try:
-        return pd.read_parquet(f"https://huggingface.co/datasets/{REPO}/resolve/main/{FILE}")
+        return hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{FILE}")
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
@@ -114,8 +115,8 @@ def main():
         print("nothing uploaded" if not args.dry_run else "dry run: nothing uploaded")
         return
     from huggingface_hub import CommitOperationAdd, HfApi
-    HfApi().create_commit(
-        repo_id=REPO, repo_type="dataset",
+    hf_retry(
+        HfApi().create_commit, repo_id=REPO, repo_type="dataset",
         operations=[CommitOperationAdd(path_in_repo=FILE, path_or_fileobj=f"out/{FILE}"),
                     CommitOperationAdd(path_in_repo="README.md", path_or_fileobj="out/README.md")],
         commit_message=f"Refresh {summary['as_of']}: +{added} decisions, newest {summary['newest']}")
