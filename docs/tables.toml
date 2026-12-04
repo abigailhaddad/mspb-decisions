@@ -15,6 +15,13 @@ grain = "One row per decision file listed in MSPB's JSON decision manifests unde
 primary_key = "id"
 unconfirmed = ["docnumber"]
 
+[tables.text]
+file = "text.parquet"
+config = "text"
+grain = "One row per decision whose PDF has been fetched (or whose fetch failed), keyed by the decisions table's `id`. Kept apart from `decisions` so that table stays small."
+primary_key = "id"
+sqlite = false
+
 [tables.decisions.columns]
 id = "The manifest's FILE_NAME, lower-cased. Rows from different manifests are merged on it."
 file = "The manifest's FILE_NAME, kept byte for byte apart from outer whitespace (a few contain double or non-breaking spaces the URL needs)."
@@ -32,6 +39,13 @@ order_kind = "Coarse kind of order, from the first of these phrases found in MET
 decision_number = "The manifest's DECISION_NUMBER as listed (e.g. `2016 MSPB 4`); usually blank."
 citation = "The manifest's LEGAL_CITATION as listed (e.g. `27 M.S.P.R. 109`). Some precedential rows hold `NP`, which MSPB does not define."
 docnumber = "The manifest's DOCNUMBER as listed. On most rows it matches the number at the end of the file name (`..._4200926.pdf`); MSPB does not define it, and one value (`2521159`) repeats across hundreds of rows."
-has_text = "True if the manifest row carried any DOCUMENT_CONTENT text, in this manifest or a duplicate of it."
+has_text = "True if `text.parquet` holds extracted text for this decision (its `text_status` is `ok`). Set on every refresh from that file. Before 2026-12 it meant the manifest row carried DOCUMENT_CONTENT text, which no row did."
 url = "Link to the decision PDF: https://www.mspb.gov/decisions/precedential/ or .../nonprecedential/ plus the URL-encoded file name."
 manifest = "The saved manifest file the row was taken from (`<type>_<MSPB manifest name>`). When a decision is in several manifests, the first in the order the code reads them wins: the current listing manifests first, then the older ones."
+
+[tables.text.columns]
+id = "Same as `decisions.id` (the manifest's FILE_NAME, lower-cased)."
+text = "Full text of the decision PDF from `pdftotext` in reading order (not `-layout`), pages separated by a blank line. Empty unless `text_status` is `ok`. No OCR: a scanned PDF has no text."
+text_chars = "Length of `text` in characters; 0 when empty."
+text_status = "`ok`; `no text layer` (the PDF has no extractable text, e.g. a scan); `fetch failed: HTTP <code>` or `fetch failed: <error name>` or `fetch failed: not a PDF` (the download failed; retried on later refreshes); `fetch failed: blocked earlier in this run` (mspb.gov sent 403 or 429, so this one was not tried); `extract failed: ...` (pdftotext could not read the file)."
+text_fetched = "Date (YYYY-MM-DD) of the attempt that produced this row."

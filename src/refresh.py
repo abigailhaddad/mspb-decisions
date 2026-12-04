@@ -19,6 +19,7 @@ import pandas as pd
 import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
+import decision_text as dt
 import mspb
 from hf_retry import hf_retry
 
@@ -26,6 +27,9 @@ BASE = "https://www.mspb.gov/decisions/"
 UA = "abigailhaddad-research (github.com/abigailhaddad/mspb-decisions)"
 REPO = "abigailhaddad/mspb-decisions"
 FILE = "decisions.parquet"
+TEXT_FILE = "text.parquet"
+# Earlier text failures retried per run (new decisions are always fetched, however many).
+MAX_RETRIES = 100
 LISTING = [
     "precedential/PrecedentialDecisions_Manifest.json",
     "precedential/PrecedentialDecisions_Manifest_updMar2025.json",
@@ -84,6 +88,29 @@ def load_published():
         return None
 
 
+def load_published_text():
+    """The published text file, or None on a 404 (not uploaded yet). Other failures stop the run."""
+    try:
+        return hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{TEXT_FILE}")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        print("no published text file yet:", e)
+        return None
+
+
+def text_todo(merged, old, old_text):
+    """[(id, url)] to fetch: decisions not in the published table (new this run), then earlier failures
+    (up to MAX_RETRIES). Decisions that are old but have no text row yet are the backfill's job, not this run's."""
+    new_ids = set(merged["id"]) - (set(old["id"]) if old is not None else set())
+    if old is None:
+        new_ids = set()  # first run ever: the backfill handles everything
+    retry = set(dt.retry_ids(old_text)[:MAX_RETRIES]) & set(merged["id"])
+    want = new_ids | retry
+    d = merged[merged["id"].isin(want)].sort_values(["date", "id"], ascending=[False, True])
+    return list(zip(d["id"], d["url"]))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -99,27 +126,44 @@ def main():
         sys.exit(f"would shrink the dataset: {len(old)} -> {len(merged)}; not uploading")
     if merged["id"].duplicated().any():
         sys.exit("duplicate ids; not uploading")
+    old_text = load_published_text()
+    fetched = dt.to_frame(dt.fetch_many(text_todo(merged, old, old_text), pause=1.0))
+    text = dt.merge_text(old_text, fetched) if old_text is not None or len(fetched) else None
+    if text is None:
+        text = dt.to_frame([])
+    if text["id"].duplicated().any():
+        sys.exit("duplicate text ids; not uploading")
+    # has_text: True when text.parquet holds extracted text for the decision (text_status ok).
+    merged["has_text"] = merged["id"].isin(set(text.loc[text["text_status"] == "ok", "id"]))
+    text_changed = len(fetched) > 0
+    has_text_changed = old is not None and (
+        old.set_index("id")["has_text"].reindex(merged["id"]).fillna(False).astype(bool).to_numpy()
+        != merged["has_text"].to_numpy()).any()
     os.makedirs("out", exist_ok=True)
+    dt.write_text(text, f"out/{TEXT_FILE}")
     merged.to_parquet(f"out/{FILE}", index=False)
     summary = {"as_of": date.today().isoformat(), "rows": len(merged), "added": added,
                "kept_only_in_old": kept_old, "excluded": report["excluded"],
-               "newest": str(merged["date"].max())}
+               "newest": str(merged["date"].max()), "text_fetched": len(fetched),
+               "text_by_status": fetched["text_status"].value_counts().to_dict(),
+               "added_ids": sorted(set(merged["id"]) - (set(old["id"]) if old is not None else set()))}
     json.dump(summary, open("out/summary.json", "w"), indent=1)
-    print({k: v for k, v in summary.items() if k != "excluded"}, "excluded:", len(report["excluded"]))
+    print({k: v for k, v in summary.items() if k not in ("excluded", "added_ids")}, "excluded:", len(report["excluded"]))
     import card, data_docs
     # Data dictionary from out/decisions.parquet and docs/tables.toml; stops if the columns no longer match.
     dictionary = data_docs.markdown("out", level=2, source="the file in this dataset")
     with open("out/README.md", "w", encoding="utf-8") as fh:
         fh.write(card.render(merged, report["excluded"], summary["as_of"], dictionary))
-    if args.dry_run or added == 0 and old is not None:
+    if args.dry_run or (added == 0 and old is not None and not text_changed and not has_text_changed):
         print("nothing uploaded" if not args.dry_run else "dry run: nothing uploaded")
         return
     from huggingface_hub import CommitOperationAdd, HfApi
     hf_retry(
         HfApi().create_commit, repo_id=REPO, repo_type="dataset",
         operations=[CommitOperationAdd(path_in_repo=FILE, path_or_fileobj=f"out/{FILE}"),
+                    CommitOperationAdd(path_in_repo=TEXT_FILE, path_or_fileobj=f"out/{TEXT_FILE}"),
                     CommitOperationAdd(path_in_repo="README.md", path_or_fileobj="out/README.md")],
-        commit_message=f"Refresh {summary['as_of']}: +{added} decisions, newest {summary['newest']}")
+        commit_message=f"Refresh {summary['as_of']}: +{added} decisions, {len(fetched)} text records, newest {summary['newest']}")
 
 
 if __name__ == "__main__":
