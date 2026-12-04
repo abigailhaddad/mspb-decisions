@@ -1,0 +1,37 @@
+name: Backfill decision text
+
+# Every 6 hours: fetch the text of decisions that have no finished record in text.parquet (failures retried),
+# newest first, one request a second, for at most 5 h 20 min, uploading to Hugging Face every hour and at the end
+# (src/backfill_text.py --minutes). A run that finds nothing to fetch ends in about a minute, so this can stay on
+# after the backlog is done. Each upload merges into a fresh download of text.parquet, so records the daily
+# refresh adds meanwhile are kept, and a failed try never replaces a finished record. Stops at the first 403/429
+# and fails, which emails the owner. Needs the HF_TOKEN secret.
+
+on:
+  schedule:
+    - cron: "20 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: text-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests
+      - name: Fetch and publish
+        run: python src/backfill_text.py --minutes 320 --publish-every 60
