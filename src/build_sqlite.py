@@ -34,6 +34,8 @@ def build(data_dir, out, cfg=None):
     con = sqlite3.connect(out)
     counts = {}
     for name, t in cfg["tables"].items():
+        if t.get("sqlite") is False:
+            continue  # text.parquet would make the file several times larger; it stays on Hugging Face only
         pf = pq.ParquetFile(os.path.join(data_dir, t["file"]))
         cols = pf.schema_arrow
         con.execute(f'CREATE TABLE "{name}" (' + ", ".join(f'"{f.name}" {sql_type(f.type)}' for f in cols) + ")")
