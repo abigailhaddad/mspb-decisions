@@ -201,3 +201,54 @@ def test_health_main_exits_nonzero(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="d1 \\(no text row\\)"):
         health.main(str(tmp_path))
     assert "FAIL" in step.read_text()
+
+
+def test_merge_keep_done_never_loses_text():
+    old = frame(("a", "x", "ok"), ("b", "", "fetch failed: HTTP 500"), ("c", "", "no text layer"))
+    new = frame(("a", "", "fetch failed: HTTP 503"), ("b", "y", "ok"), ("c", "", "extract failed: x"), ("d", "", "fetch failed: x"))
+    m = dt.merge_keep_done(old, new)
+    assert dict(zip(m["id"], m["text_status"])) == {"a": "ok", "b": "ok", "c": "no text layer", "d": "fetch failed: x"}
+    assert m.loc[m["id"] == "a", "text"].iloc[0] == "x"
+
+
+def test_ci_publishes_on_a_clock_into_a_fresh_copy_and_stops_in_time(tmp_path, monkeypatch):
+    import argparse
+    published = {"t": frame(("a", "old", "ok"))}
+    clock = [1000.0]
+    monkeypatch.setattr(backfill_text.time, "time", lambda: clock[0])
+    fetched = []
+
+    def fetch(id_, url, session=None, tmpdir=None):
+        clock[0] += 60  # each fetch "takes" a minute
+        fetched.append(id_)
+        if id_ == "c":  # the daily refresh adds a record while the backfill runs
+            published["t"] = dt.merge_text(published["t"], frame(("z", "r", "ok")))
+        return dt.record(id_, "t", "ok", "2026-12-01")
+
+    monkeypatch.setattr(dt, "fetch_text", fetch)
+    real = backfill_text.publish
+
+    def pub(*a, **kw):
+        published["t"] = real(*a, **kw)
+        return published["t"]
+
+    monkeypatch.setattr(backfill_text, "publish", pub)
+    d = pd.DataFrame({"id": list("abcdef"), "url": [f"u/{i}" for i in "abcdef"],
+                      "date": [f"2026-11-0{n}" for n in range(1, 7)]})
+    args = argparse.Namespace(chunks=str(tmp_path / "c"), out=str(tmp_path / "text.parquet"), chunk_size=200, pause=0,
+                              minutes=3.5, publish_every=2, upload_ci=False)
+    rc = backfill_text.ci(args, read=lambda: published["t"].copy(), decisions=d, sleep=lambda s: None)
+    assert rc == 0 and fetched == ["f", "e", "d", "c"]  # newest first; 4th starts at 3 min, before 3.5
+    assert set(published["t"]["id"]) == {"a", "z", "f", "e", "d", "c"}
+    assert published["t"].loc[published["t"]["id"] == "a", "text"].iloc[0] == "old"
+
+
+def test_ci_stops_at_first_block(tmp_path, monkeypatch):
+    import argparse
+    calls = []
+    monkeypatch.setattr(dt, "fetch_text", lambda i, u, s=None, t=None: calls.append(i) or dt.record(i, "", "fetch failed: HTTP 429", "2026-12-01"))
+    d = decisions(*"abc")
+    args = argparse.Namespace(chunks=str(tmp_path / "c"), out=str(tmp_path / "t.parquet"), chunk_size=200, pause=0,
+                              minutes=60, publish_every=60, upload_ci=False)
+    assert backfill_text.ci(args, read=lambda: None, decisions=d, sleep=lambda s: None) == 1
+    assert len(calls) == 1 and len(backfill_text.load_chunks(args.chunks)) == 1

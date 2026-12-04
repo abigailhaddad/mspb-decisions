@@ -129,6 +129,15 @@ def merge_text(old, new):
     return pd.concat([kept, new], ignore_index=True).sort_values("id").reset_index(drop=True)
 
 
+def merge_keep_done(old, new):
+    """merge_text(), except a failed try never replaces a record that is already done (ok or no text layer)."""
+    if old is None or old.empty:
+        return merge_text(old, new)
+    done = set(old.loc[old["text_status"].isin(DONE), "id"])
+    drop = new["id"].isin(done) & ~new["text_status"].isin(DONE)
+    return merge_text(old, new[~drop])
+
+
 def write_text(df, path):
     df.to_parquet(path, index=False, compression="zstd")
 
