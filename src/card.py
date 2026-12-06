@@ -36,7 +36,7 @@ One row per decision file listed in the JSON manifests that the Merit Systems Pr
 
 `decisions.parquet` is metadata: date, docket, appellant name, agency, a coarse order title, and the link to the PDF. The manifests carry no outcome and no posted date, so it can't say who won. {text_line}.
 
-{n:,} decisions ({prec:,} precedential, {nonprec:,} nonprecedential), {df["date"].min()} to {df["date"].max()}. Rows from several manifests are merged on lower-cased file name; the first manifest in priority order wins (`manifest` column).
+{n:,} decisions ({prec:,} precedential, {nonprec:,} nonprecedential), {df["date"].dropna().min()} to {df["date"].dropna().max()}. Rows from several manifests are merged on lower-cased file name; the first manifest in priority order wins (`manifest` column).
 
 {_excluded_line(excluded)} Appellant names are as MSPB lists them. `case_kind` is a plain-language label for the case-type codes we were sure of; for any other code it repeats the code from `case_code`, and it is `(unknown)` when there is no code.
 

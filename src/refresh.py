@@ -174,7 +174,7 @@ def main():
                "kept_only_in_old": kept_old, "excluded": report["excluded"],
                "superseded_dropped": dropped, "undated_kept": len(report["undated"]),
                "undated": report["undated"],
-               "newest": str(merged["date"].max()), "text_fetched": len(fetched),
+               "newest": str(merged["date"].dropna().max()), "text_fetched": len(fetched),
                "text_by_status": fetched["text_status"].value_counts().to_dict(),
                "added_ids": sorted(set(merged["id"]) - (set(old["id"]) if old is not None else set()))}
     json.dump(summary, open("out/summary.json", "w"), indent=1)
