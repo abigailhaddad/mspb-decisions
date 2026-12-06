@@ -62,6 +62,34 @@ DOC_TITLES = {  # normalised DOCTITLE -> label
 
 DOCKET_RE = re.compile(r"^\s*([A-Za-z]{2})-?([0-9A-Za-z]{3,4})-")
 
+# Older dockets (mostly 1979-1994 precedential rows) have no hyphens, e.g.
+# AT07528110259 (region, code, year, number), CH075281F1758, PH0752930146I1,
+# NY075209139. The code sits in the same place, but with no hyphens a misread
+# is possible (sf752980778 would read as code 7529), so the code is taken only
+# when it is one that also appears in hyphenated dockets.
+OLD_DOCKET_RE = re.compile(
+    r"^\s*([A-Za-z]{2}) ?([0-9]{4}|[0-9]{3}[A-Za-z])[0-9]{2}"
+    r"(?:[0-9]{5}(?![0-9])|[0-9]{4}[A-Za-z]|[A-Za-z][0-9]{4}(?![0-9])|[0-9]{3}(?![0-9]))")
+# Every 4-character code that appears in a hyphenated docket in the data (2026-12-06).
+HYPHENATED_CODES = {
+    "0317", "0330", "0351", "0353", "0432", "0707", "0714", "0731", "0752", "0754",
+    "0831", "0839", "0841", "0842", "0843", "0845", "0846", "0871", "0891", "114M",
+    "1205", "1208", "1214", "1215", "1216", "1221", "300A", "315H", "315I", "3322",
+    "3330", "3443", "352C", "4324", "531D", "7121", "7521", "752B", "752P", "752S",
+    "831E", "831L", "831M", "844E",
+}
+
+
+def docket_parts(docket):
+    """(region, case_code) from a docket, or ("", "") when it has neither form."""
+    m = DOCKET_RE.match(docket)
+    if m:
+        return m.group(1).upper(), m.group(2).upper()
+    m = OLD_DOCKET_RE.match(docket)
+    if m and m.group(2).upper() in HYPHENATED_CODES:
+        return m.group(1).upper(), m.group(2).upper()
+    return "", ""
+
 
 def parse_date(value, today=None):
     """Return a date or None. Accepts YYYY/M/D, M/D/YYYY, YYYY-MM-DD.
@@ -132,8 +160,7 @@ def make_record(row, doc_type, manifest, today=None):
     fn = (row.get("FILE_NAME") or "").strip()
     d = parse_date(row.get("ISSUED_DATE"), today)
     docket = clean(re.split(r"[,/]", row.get("DOCKET_NBR") or "")[0])
-    m = DOCKET_RE.match(docket)
-    code = m.group(2).upper() if m else ""
+    region, code = docket_parts(docket)
     first, last = clean(row.get("APL_FIRST_NAME")), clean(row.get("APL_LAST_NAME"))
     agency = norm_agency(row.get("AGENCY"))
     appellant = clean(f"{first} {last}")
@@ -144,7 +171,7 @@ def make_record(row, doc_type, manifest, today=None):
         "date": d.isoformat() if d else None,
         "raw_date": row.get("ISSUED_DATE"),
         "docket": docket,
-        "region": m.group(1).upper() if m else "",
+        "region": region,
         "case_code": code,
         "case_kind": CASE_CODES.get(code, code or "(unknown)"),
         "appellant": appellant,

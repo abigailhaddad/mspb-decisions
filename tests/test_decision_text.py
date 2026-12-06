@@ -153,7 +153,8 @@ def test_refresh_text_todo_new_plus_failures_only():
 def dec(n, **over):
     d = pd.DataFrame({"id": [f"d{i}" for i in range(n)], "appellant": ["A"] * n, "agency": ["X"] * n,
                       "date": ["2026-12-01"] * n, "docket": ["DC-0752-26-0001-I-1"] * n,
-                      "url": ["u"] * n, "case_kind": ["adverse action (ch. 75)"] * n})
+                      "url": ["u"] * n, "case_kind": ["adverse action (ch. 75)"] * n,
+                      "manifest": ["nonprecedential_NonPrecedentialDecisions_Manifest.json"] * n})
     for k, v in over.items():
         d[k] = v
     return d
@@ -188,6 +189,21 @@ def test_health_fails_on_text_metadata_and_staleness():
     assert "new decisions with text row" in text and "text ok" in text
     assert "appellant filled" in text and "case_kind" in text
     assert "newest decision within 21 days" in text and "2026-12-01 (29 days old)" in text
+
+
+def test_health_skips_rows_added_from_archive_manifests():
+    # 2026-12-06: keeping typo-dated rows added two 1980s archive rows with no date and no case code.
+    d = dec(3, manifest="nonprecedential_NonPrecedentialDecisions_Manifest.json")
+    d.loc[1:2, "manifest"] = "precedential_PrecedentialDecisions_Manifest_updMar2025.json"
+    d.loc[1:2, "date"] = None
+    d.loc[1:2, "case_kind"] = "(unknown)"
+    t = frame(*[(i, "x", "ok") for i in d["id"]])
+    rows, failures = health.run(d, t, list(d["id"]), TODAY)
+    assert failures == []
+    assert ("added rows from archive manifests (not checked)", "info", "2: d1, d2") in rows
+    # the same rows from a live manifest still fail
+    d["manifest"] = "precedential_PrecedentialDecisions_Manifest.json"
+    assert len(health.run(d, t, list(d["id"]), TODAY)[1]) == 2
 
 
 def test_health_main_exits_nonzero(tmp_path, monkeypatch):

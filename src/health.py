@@ -7,6 +7,9 @@ Checks, on the decisions added in this run (`added_ids` in out/summary.json) and
   2. appellant, agency, date, docket and url are filled on added rows (at most BLANK_SHARE blank per field, but
      one row is always allowed), and case_kind is not "(unknown)" on more than UNKNOWN_KIND_SHARE of them;
   3. the newest decision is no more than STALE_DAYS old (the source stopped publishing, or the manifests went stale).
+Rows added from the older archive manifests (anything but the two live listing manifests in LIVE_MANIFESTS) are not
+new decisions: they appear when a code change keeps rows it used to drop (2026-12-06: two 1980s rows with typo dates).
+They are listed in an "info" row and left out of checks 1 and 2, which are about the fetch of new decisions.
 Prints a table and appends it to $GITHUB_STEP_SUMMARY when that is set. A run that added nothing passes checks 1
 and 2 trivially; check 3 and "text rows exist for earlier text failures" still apply.
 """
@@ -26,6 +29,8 @@ REQUIRED = ["appellant", "agency", "date", "docket", "url"]
 BLANK_SHARE = 0.05
 # In 2026 rows 0.1% have no case code ("(unknown)"); older precedential rows are mostly unknown, but those are not new.
 UNKNOWN_KIND_SHARE = 0.20
+# The manifests MSPB keeps adding new decisions to (mspb.PRIORITY[:2]); the `manifest` column carries a type prefix.
+LIVE_MANIFESTS = ("PrecedentialDecisions_Manifest.json", "NonPrecedentialDecisions_Manifest.json")
 # MSPB issued decisions on a new day at least every 16 days since mid-2025 (longest gap).
 STALE_DAYS = 21
 
@@ -44,7 +49,12 @@ def run(decisions, text, added_ids, today=None):
         if not ok:
             failures.append(f"{name}: {detail}")
 
-    new = decisions[decisions["id"].isin(set(added_ids))]
+    added = decisions[decisions["id"].isin(set(added_ids))]
+    live = added["manifest"].astype(str).str.endswith(LIVE_MANIFESTS)
+    new, archive = added[live], added[~live]
+    if len(archive):
+        rows.append(("added rows from archive manifests (not checked)", "info",
+                     f"{len(archive)}: {', '.join(archive['id'][:10])}"))
     n = len(new)
     t = text[text["id"].isin(set(new["id"]))] if n else text.iloc[0:0]
     missing = sorted(set(new["id"]) - set(t["id"]))
