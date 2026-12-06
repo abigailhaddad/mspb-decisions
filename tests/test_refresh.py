@@ -121,3 +121,18 @@ def test_typo_dates_are_kept_with_null_date_and_raw_date(tmp_path):
     bad = [r for r in records if r["file"] == "A_1.pdf"][0]
     assert bad["date"] is None and bad["raw_date"] == "1087/11/27"
     assert len(records) == 2 and len(report["undated"]) == 1 and len(report["excluded"]) == 1
+
+
+def test_docket_parts_hyphenated_and_old_forms():
+    import mspb
+    assert mspb.docket_parts("DC-0752-20-0001-I-1") == ("DC", "0752")
+    assert mspb.docket_parts("AT07528110259") == ("AT", "0752")      # 2026-12-06 health failure row
+    assert mspb.docket_parts("AT831L8710387") == ("AT", "831L")      # 2026-12-06 health failure row
+    assert mspb.docket_parts("CH075281F1758ADD") == ("CH", "0752")
+    assert mspb.docket_parts("PH0752930146I1") == ("PH", "0752")
+    assert mspb.docket_parts("NY075209139") == ("NY", "0752")
+    assert mspb.docket_parts("HQ 12088110002") == ("HQ", "1208")
+    # no code in the docket, or a code never seen hyphenated (a misread): no code
+    assert mspb.docket_parts("DE920412I1") == ("", "")
+    assert mspb.docket_parts("sf752980778_i2") == ("", "")
+    assert mspb.docket_parts("") == ("", "")
