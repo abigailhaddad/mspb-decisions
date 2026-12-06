@@ -5,7 +5,7 @@ name: Refresh MSPB decisions
 # and of up to 100 earlier text failures, add it all to the Hugging Face dataset (decisions.parquet and
 # text.parquet), upload only if something changed, then run the health check (src/health.py), which fails
 # the run when new decisions lack text or metadata or the newest decision is stale. A failed run
-# emails the repo owner. Needs the HF_TOKEN secret (write access to abigailhaddad/mspb-decisions).
+# opens (or comments on) a "Refresh failed" issue via the notify job at the bottom. Needs the HF_TOKEN secret (write access to abigailhaddad/mspb-decisions).
 
 on:
   schedule:
@@ -42,7 +42,7 @@ jobs:
         run: python src/health.py
       - name: Summary
         if: ${{ always() }}
-        run: '[ -f out/summary.json ] && python -c "import json;d=json.load(open(\"out/summary.json\"));d.pop(\"excluded\");d.pop(\"added_ids\");print(d)" >> "$GITHUB_STEP_SUMMARY" || true'
+        run: '[ -f out/summary.json ] && python -c "import json;d=json.load(open(\"out/summary.json\"));d.pop(\"excluded\");d.pop(\"added_ids\");d.pop(\"undated\");print(d)" >> "$GITHUB_STEP_SUMMARY" || true'
 
       # Downloadable SQLite: download what is now on Hugging Face, stop if its columns no longer match
       # docs/tables.toml, build one SQLite file and attach it to the GitHub release `latest-data`. The release
@@ -76,13 +76,13 @@ jobs:
             git push
           fi
 
-      # Same pattern as opm-cba-archive: one open issue per kind of failure, commented on again by later failures.
-      - name: Open or comment on issue on failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          title="Refresh failed"
-          body="Run failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          num=$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')
-          if [ -n "$num" ]; then gh issue comment "$num" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+  # A separate job so it also fires when the refresh job times out (cancelled), which a failure() step never sees.
+  notify:
+    needs: refresh
+    if: always()
+    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@15335284bae4b61bf3212f8d4fb349de39259eed
+    permissions:
+      issues: write
+    with:
+      result: ${{ needs.refresh.result }}
+      title: Refresh failed

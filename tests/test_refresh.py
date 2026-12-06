@@ -86,3 +86,38 @@ def test_card_counts_come_from_the_table():
     assert "`has_text` is false on every row" in c and "almost no" not in c
     assert "1 rows with no usable file name or date: `1087/11/27`" in c
     assert "Last refreshed 2026-11-15" in c
+
+
+def dec(id, num="2026 MSPB 11", docket="DC-0752-20-0617-I-4", date="2026-11-19", type="precedential"):
+    return pd.DataFrame({"id": [id], "date": [date], "decision_number": [num], "docket": [docket], "type": [type]})
+
+
+def test_superseded_old_file_replaced_by_new_file_name():
+    old = pd.concat([dec("a_4215591.pdf"), dec("a_4215620.pdf")], ignore_index=True)
+    got = refresh.superseded(old, dec("a_4215620.pdf"))
+    assert got == [{"id": "a_4215591.pdf", "replaced_by": "a_4215620.pdf"}]
+
+
+def test_superseded_leaves_pairs_that_are_both_live():
+    both = pd.concat([dec("x1.pdf"), dec("x2.pdf")], ignore_index=True)
+    assert refresh.superseded(both, both) == []
+
+
+def test_superseded_needs_same_docket_date_and_a_decision_number():
+    old = pd.concat([dec("gone1.pdf", docket="OTHER-1"), dec("gone2.pdf", date="2026-01-01"),
+                     dec("gone3.pdf", num=""), dec("gone4.pdf", type="nonprecedential")], ignore_index=True)
+    assert refresh.superseded(old, dec("live.pdf", num="2026 MSPB 11")) == []
+    assert refresh.superseded(None, dec("live.pdf")) == []
+
+
+def test_typo_dates_are_kept_with_null_date_and_raw_date(tmp_path):
+    import mspb
+    rows = [{"FILE_NAME": "A_1.pdf", "ISSUED_DATE": "1087/11/27", "DOCKET_NBR": "DC-0752-20-0001-I-1"},
+            {"FILE_NAME": "B_2.pdf", "ISSUED_DATE": "2026/11/03", "DOCKET_NBR": "DC-0752-20-0002-I-1"},
+            {"FILE_NAME": "", "ISSUED_DATE": "2026/11/03"}]
+    json.dump({"DOCUMENT_TYPE": "PRECEDENTIAL", "data": rows},
+              open(tmp_path / "PrecedentialDecisions_Manifest.json", "w"))
+    records, report = mspb.load_snapshot_report(str(tmp_path))
+    bad = [r for r in records if r["file"] == "A_1.pdf"][0]
+    assert bad["date"] is None and bad["raw_date"] == "1087/11/27"
+    assert len(records) == 2 and len(report["undated"]) == 1 and len(report["excluded"]) == 1

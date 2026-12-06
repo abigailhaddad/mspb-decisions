@@ -75,6 +75,27 @@ def merge(old, new):
     return merged.reset_index(drop=True), added, len(kept)
 
 
+def superseded(old, new):
+    """Rows in old that MSPB re-posted under a new file name: the old row is not in the live manifests
+    (`new`), and a live row has the same type, decision_number, docket and date (decision_number not blank).
+    Returns [{"id", "replaced_by"}]. Pairs where both files are still live are not touched."""
+    if old is None or old.empty:
+        return []
+    live = {}
+    for r in new.itertuples():
+        if r.decision_number:
+            live.setdefault((r.type, r.decision_number, r.docket, r.date), r.id)
+    out = []
+    newids = set(new["id"])
+    for r in old.itertuples():
+        if r.id in newids or not r.decision_number:
+            continue
+        other = live.get((r.type, r.decision_number, r.docket, r.date))
+        if other:
+            out.append({"id": r.id, "replaced_by": other})
+    return out
+
+
 def load_published():
     """The published file, or None only when Hugging Face says it does not exist (404).
     Any other failure (429, 5xx, timeout) must stop the run: treating it as "first run" would
@@ -121,8 +142,13 @@ def main():
     records, report = mspb.load_snapshot_report(args.manifests)
     new = pd.DataFrame(records)
     old = load_published()
-    merged, added, kept_old = merge(old, new)
-    if old is not None and len(merged) < len(old):
+    dropped = superseded(old, new)
+    dropped_ids = {d["id"] for d in dropped}
+    for d in dropped:
+        print("dropping re-posted decision:", d["id"], "replaced by", d["replaced_by"])
+    old_kept = old[~old["id"].isin(dropped_ids)] if old is not None else None
+    merged, added, kept_old = merge(old_kept, new)
+    if old is not None and len(merged) < len(old) - len(dropped_ids):
         sys.exit(f"would shrink the dataset: {len(old)} -> {len(merged)}; not uploading")
     if merged["id"].duplicated().any():
         sys.exit("duplicate ids; not uploading")
@@ -131,11 +157,13 @@ def main():
     text = dt.merge_text(old_text, fetched) if old_text is not None or len(fetched) else None
     if text is None:
         text = dt.to_frame([])
+    text_dropped = int(text["id"].isin(dropped_ids).sum())
+    text = text[~text["id"].isin(dropped_ids)]
     if text["id"].duplicated().any():
         sys.exit("duplicate text ids; not uploading")
     # has_text: True when text.parquet holds extracted text for the decision (text_status ok).
     merged["has_text"] = merged["id"].isin(set(text.loc[text["text_status"] == "ok", "id"]))
-    text_changed = len(fetched) > 0
+    text_changed = len(fetched) > 0 or text_dropped > 0
     has_text_changed = old is not None and (
         old.set_index("id")["has_text"].reindex(merged["id"]).fillna(False).astype(bool).to_numpy()
         != merged["has_text"].to_numpy()).any()
@@ -144,17 +172,19 @@ def main():
     merged.to_parquet(f"out/{FILE}", index=False)
     summary = {"as_of": date.today().isoformat(), "rows": len(merged), "added": added,
                "kept_only_in_old": kept_old, "excluded": report["excluded"],
-               "newest": str(merged["date"].max()), "text_fetched": len(fetched),
+               "superseded_dropped": dropped, "undated_kept": len(report["undated"]),
+               "undated": report["undated"],
+               "newest": str(merged["date"].dropna().max()), "text_fetched": len(fetched),
                "text_by_status": fetched["text_status"].value_counts().to_dict(),
                "added_ids": sorted(set(merged["id"]) - (set(old["id"]) if old is not None else set()))}
     json.dump(summary, open("out/summary.json", "w"), indent=1)
-    print({k: v for k, v in summary.items() if k not in ("excluded", "added_ids")}, "excluded:", len(report["excluded"]))
+    print({k: v for k, v in summary.items() if k not in ("excluded", "added_ids", "undated")}, "excluded:", len(report["excluded"]))
     import card, data_docs
     # Data dictionary from out/decisions.parquet and docs/tables.toml; stops if the columns no longer match.
     dictionary = data_docs.markdown("out", level=2, source="the file in this dataset")
     with open("out/README.md", "w", encoding="utf-8") as fh:
         fh.write(card.render(merged, report["excluded"], summary["as_of"], dictionary))
-    if args.dry_run or (added == 0 and old is not None and not text_changed and not has_text_changed):
+    if args.dry_run or (added == 0 and not dropped and old is not None and not text_changed and not has_text_changed):
         print("nothing uploaded" if not args.dry_run else "dry run: nothing uploaded")
         return
     from huggingface_hub import CommitOperationAdd, HfApi

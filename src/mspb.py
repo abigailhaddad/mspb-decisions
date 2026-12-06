@@ -5,8 +5,9 @@ No model, no network. Everything here comes from manifest fields only.
 A manifest is JSON: {"DOCUMENT_TYPE": "PRECEDENTIAL"|"NON-PRECEDENTIAL",
 "data": [row, ...]}. The same decision appears in several manifests, so rows
 are keyed by lower-cased FILE_NAME and the first manifest (in PRIORITY order)
-to carry a file wins. Rows that cannot be keyed or dated are not dropped
-silently: load_snapshot_report() returns them in `excluded`.
+to carry a file wins. Rows that cannot be keyed are not dropped
+silently: load_snapshot_report() returns them in `excluded`. Rows that cannot be
+dated are kept with date null and listed in `undated`.
 """
 import glob
 import json
@@ -184,10 +185,12 @@ def load_snapshot_report(mdir, today=None, include_search=False):
 
     Returns (records, report). records: de-duplicated list, one per file name.
     report: counts of rows read, duplicates merged, and excluded rows (each
-    with the reason), so nothing disappears unreported.
+    with the reason), so nothing disappears unreported. Rows with a bad or
+    blank date are kept (date null, raw_date as written) and listed in
+    report["undated"].
     """
     seen, records = {}, []
-    report = {"rows_read": 0, "duplicates_merged": 0, "excluded": [],
+    report = {"rows_read": 0, "duplicates_merged": 0, "excluded": [], "undated": [],
               "per_manifest": {}, "search_only": []}
     for path in sorted(glob.glob(os.path.join(mdir, "*.json")), key=_order):
         with open(path, encoding="utf-8") as fh:
@@ -207,9 +210,9 @@ def load_snapshot_report(mdir, today=None, include_search=False):
                 continue
             rec = make_record(row, doc_type, name, today)
             if rec["date"] is None:
-                report["excluded"].append({"manifest": name, "reason": "bad or blank date",
+                # Kept, with date null and raw_date as MSPB wrote it (a typo such as 1087/11/27).
+                report["undated"].append({"manifest": name, "reason": "bad or blank date",
                     "file": rec["file"], "date": rec["raw_date"], "type": doc_type})
-                continue
             key = (doc_type, rec["id"])
             if key in seen:
                 report["duplicates_merged"] += 1
