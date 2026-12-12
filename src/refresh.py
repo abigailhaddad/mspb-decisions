@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import decision_text as dt
 import mspb
 from agency_key import agency_key
+import outcome
 from hf_retry import hf_retry, require_token
 
 BASE = "https://www.mspb.gov/decisions/"
@@ -170,6 +171,14 @@ def main():
     merged = merged.drop(columns="agency_key", errors="ignore")
     merged.insert(merged.columns.get_loc("agency") + 1, "agency_key", merged["agency"].map(agency_key))
     merged["has_text"] = merged["id"].isin(set(text.loc[text["text_status"] == "ok", "id"]))
+    # petition_result / initial_decision_result: read from each decision's text by src/outcome.py (regular expressions
+    # on the Board's capitalised operative sentence, no model). Recomputed every refresh, placed after has_text as
+    # docs/tables.toml lists them. Null when there is no text.
+    found = text.loc[text["text_status"] == "ok", ["id", "text"]].set_index("id")["text"].map(outcome.disposition)
+    merged = merged.drop(columns=["petition_result", "initial_decision_result"], errors="ignore")
+    at = merged.columns.get_loc("has_text") + 1
+    merged.insert(at, "petition_result", merged["id"].map(found.map(lambda d: d["petition"] or "none found")))
+    merged.insert(at + 1, "initial_decision_result", merged["id"].map(found.map(lambda d: ", ".join(d["initial_decision"]))))
     text_changed = len(fetched) > 0 or text_dropped > 0
     has_text_changed = old is not None and (
         old.set_index("id")["has_text"].reindex(merged["id"]).fillna(False).astype(bool).to_numpy()
@@ -192,7 +201,7 @@ def main():
     with open("out/README.md", "w", encoding="utf-8") as fh:
         fh.write(card.render(merged, report["excluded"], summary["as_of"], dictionary))
     if args.dry_run or (added == 0 and not dropped and old is not None and not text_changed and not has_text_changed
-                         and (old is None or "agency_key" in old.columns)):   # first run after the column was added uploads it
+                         and list(old.columns) == list(merged.columns)):   # a run that adds or moves a column uploads it
         print("nothing uploaded" if not args.dry_run else "dry run: nothing uploaded")
         return
     from huggingface_hub import CommitOperationAdd, HfApi
