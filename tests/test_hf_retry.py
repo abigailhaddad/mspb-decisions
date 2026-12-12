@@ -49,3 +49,20 @@ def test_gives_up_after_the_last_try():
     with pytest.raises(HubError):
         H.hf_retry(fn, wait=0)
     assert len(calls) == 4
+
+
+def test_require_token_fails_on_actions_without_a_token(monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("HF_TOKEN", "")
+    with pytest.raises(SystemExit) as e:
+        H.require_token()
+    assert "HF_TOKEN" in str(e.value)
+
+
+def test_require_token_allows_a_local_run_and_a_set_token(monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "")
+    H.require_token()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("HF_TOKEN", "hf_x")
+    H.require_token()

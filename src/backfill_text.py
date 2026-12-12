@@ -31,7 +31,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
 import decision_text as dt
-from hf_retry import hf_retry
+from hf_retry import hf_retry, require_token
 
 REPO = "abigailhaddad/mspb-decisions"
 TEXT_FILE = "text.parquet"
@@ -136,6 +136,8 @@ def publish(chunk_dir, out, read=None, upload=True):
 
 
 def ci(args, read=None, decisions=None, sleep=None):
+    if args.upload_ci:
+        require_token()   # before hours of fetching, not after: an empty secret must not end the run green
     start = time.time()
     read = read or load_published_text
     published = read()

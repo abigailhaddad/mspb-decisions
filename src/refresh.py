@@ -21,7 +21,8 @@ import requests
 sys.path.insert(0, os.path.dirname(__file__))
 import decision_text as dt
 import mspb
-from hf_retry import hf_retry
+from agency_key import agency_key
+from hf_retry import hf_retry, require_token
 
 BASE = "https://www.mspb.gov/decisions/"
 UA = "abigailhaddad-research (github.com/abigailhaddad/mspb-decisions)"
@@ -137,6 +138,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--manifests", default="raw/manifests")
     args = ap.parse_args()
+    if not args.dry_run:
+        require_token()
 
     fetch(args.manifests)
     records, report = mspb.load_snapshot_report(args.manifests)
@@ -162,6 +165,10 @@ def main():
     if text["id"].duplicated().any():
         sys.exit("duplicate text ids; not uploading")
     # has_text: True when text.parquet holds extracted text for the decision (text_status ok).
+    # agency_key: recomputed for every row, so rows published before the column existed get it. Placed right after
+    # `agency`, the order docs/tables.toml lists, which data_docs.py check requires.
+    merged = merged.drop(columns="agency_key", errors="ignore")
+    merged.insert(merged.columns.get_loc("agency") + 1, "agency_key", merged["agency"].map(agency_key))
     merged["has_text"] = merged["id"].isin(set(text.loc[text["text_status"] == "ok", "id"]))
     text_changed = len(fetched) > 0 or text_dropped > 0
     has_text_changed = old is not None and (
@@ -184,7 +191,8 @@ def main():
     dictionary = data_docs.markdown("out", level=2, source="the file in this dataset")
     with open("out/README.md", "w", encoding="utf-8") as fh:
         fh.write(card.render(merged, report["excluded"], summary["as_of"], dictionary))
-    if args.dry_run or (added == 0 and not dropped and old is not None and not text_changed and not has_text_changed):
+    if args.dry_run or (added == 0 and not dropped and old is not None and not text_changed and not has_text_changed
+                         and (old is None or "agency_key" in old.columns)):   # first run after the column was added uploads it
         print("nothing uploaded" if not args.dry_run else "dry run: nothing uploaded")
         return
     from huggingface_hub import CommitOperationAdd, HfApi
