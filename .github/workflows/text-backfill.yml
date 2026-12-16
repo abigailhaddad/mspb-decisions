@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 350
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      # huggingface_hub's 10s default also covers the commit, which takes longer on this dataset (2026-12-16).
+      HF_HUB_DOWNLOAD_TIMEOUT: "120"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
